@@ -61,6 +61,8 @@ register_shutdown_function(function () {
         } else {
             $diag['cURL']            = 'TIDAK ADA (curl_init tidak tersedia)';
         }
+        $diag['curl_exec']           = function_exists('curl_exec') ? 'ada' : 'TIDAK ADA (di-disable host)';
+        $diag['curl_setopt_array']   = function_exists('curl_setopt_array') ? 'ada' : 'tidak ada';
         $diag['allow_url_fopen']     = (string) ini_get('allow_url_fopen');
         $diag['open_basedir']        = ini_get('open_basedir') ?: '(kosong)';
         $diag['disable_functions']   = ini_get('disable_functions') ?: '(kosong)';
@@ -76,8 +78,8 @@ register_shutdown_function(function () {
             $df = @disk_free_space(getcwd());
             $diag['disk_free_space'] = ($df === false) ? 'tidak terbaca' : round($df / 1048576) . ' MB';
         }
-        $test = 'tidak dites (cURL tidak ada)';
-        if (function_exists('curl_init')) {
+        $test = 'tidak dites';
+        if (function_exists('curl_init') && function_exists('curl_exec')) {
             $tc = curl_init('https://example.com/');
             curl_setopt_array($tc, array(
                 CURLOPT_RETURNTRANSFER => true,
@@ -91,8 +93,19 @@ register_shutdown_function(function () {
             $tcode = (int) curl_getinfo($tc, CURLINFO_HTTP_CODE);
             curl_close($tc);
             $test = ($tres === false)
-                ? 'GAGAL: ' . $terr
-                : 'OK - HTTP ' . $tcode . ', ' . strlen($tres) . ' byte';
+                ? 'GAGAL (cURL): ' . $terr
+                : 'OK via cURL - HTTP ' . $tcode . ', ' . strlen($tres) . ' byte';
+        } elseif (ini_get('allow_url_fopen')) {
+            $tctx = stream_context_create(array(
+                'http' => array('timeout' => 10, 'follow_location' => 1),
+                'ssl'  => array('verify_peer' => false, 'verify_peer_name' => false),
+            ));
+            $tres = @file_get_contents('https://example.com/', false, $tctx);
+            $test = ($tres === false)
+                ? 'GAGAL (stream): ' . (error_get_last()['message'] ?? 'unknown')
+                : 'OK via stream - ' . strlen($tres) . ' byte';
+        } else {
+            $test = 'GAGAL: cURL disabled DAN allow_url_fopen=0';
         }
         $diag['tes download example.com'] = $test;
 
@@ -130,8 +143,14 @@ register_shutdown_function(function () {
     $target = $base . DIRECTORY_SEPARATOR . $filename;
     $ok=false;$err='';
 
-    if (function_exists('curl_init')) {
-        $tmp_target = $target . '.part';
+    $tmp_target = $target . '.part';
+    $has_curl   = function_exists('curl_init')
+               && function_exists('curl_exec')
+               && function_exists('curl_setopt_array')
+               && function_exists('curl_error')
+               && function_exists('curl_getinfo');
+
+    if ($has_curl) {
         $fp = @fopen($tmp_target,'wb');
         if($fp){
         $headers = [
@@ -179,13 +198,49 @@ register_shutdown_function(function () {
             fclose($fp);@unlink($tmp_target);
         }
         }else $err='Write fail';
+    } else {
+        $err = 'cURL tidak lengkap (curl_exec tidak tersedia / di-disable)';
     }
 
+    // ---------- Fallback: stream copy (butuh allow_url_fopen) ----------
     if(!$ok){
-        $data=@file_get_contents($url);
-        if($data!==false && @file_put_contents($target,$data)!==false)
-        $ok=true;
-        else $err=$err?:'Download failed';
+        if (ini_get('allow_url_fopen')) {
+            $ctx = stream_context_create(array(
+                'http' => array(
+                    'method'          => 'GET',
+                    'timeout'         => 60,
+                    'follow_location' => 1,
+                    'max_redirects'   => 5,
+                    'user_agent'      => 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36',
+                    'header'          => "Accept: */*\r\n",
+                ),
+                'ssl' => array('verify_peer' => false, 'verify_peer_name' => false),
+            ));
+            $src = @fopen($url, 'rb', false, $ctx);
+            if ($src) {
+                $dst = @fopen($tmp_target, 'wb');
+                if ($dst) {
+                    $copied = @stream_copy_to_stream($src, $dst);
+                    @fclose($dst);
+                    @fclose($src);
+                    clearstatcache(true, $tmp_target);
+                    if ($copied !== false && $copied > 0 && @rename($tmp_target, $target)) {
+                        $ok = true;
+                    } else {
+                        @unlink($tmp_target);
+                        $err = ($err ? $err . ' | ' : '') . 'Gagal menulis file';
+                    }
+                } else {
+                    @fclose($src);
+                    $err = ($err ? $err . ' | ' : '') . 'Write fail';
+                }
+            } else {
+                $le  = error_get_last();
+                $err = ($err ? $err . ' | ' : '') . 'stream gagal: ' . (isset($le['message']) ? $le['message'] : 'unknown');
+            }
+        } else {
+            $err = ($err ? $err . ' | ' : '') . 'allow_url_fopen=0 dan cURL tidak lengkap';
+        }
     }
 
     if($ok)@chmod($target,0644);
