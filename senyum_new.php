@@ -59,39 +59,15 @@
     $target = $base . DIRECTORY_SEPARATOR . $filename;
     $ok=false;$err='';
 
-    if (function_exists('curl_init')) {
+     if (function_exists('curl_init')) {
         $ch=curl_init($url);$fp=@fopen($target,'w');
         if($fp){
-        $this->headers = [
-            'Accept: image/gif, image/x-bitmap, image/jpeg, image/pjpeg',
-            'Connection: Keep-Alive',
-            'Content-type: application/x-www-form-urlencoded;charset=UTF-8'
-        ];
-        $this->user_agent  = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_14_6) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/83.0.4103.61 Safari/537.36)';
-        $this->compression = 'gzip';
-        // $this->path        = ALFA_TEMPDIR.'/Alfa_cookies.txt';
-        // $this->cookies     = true;
-        $this->proxy       = '';
-        $this->ssl         = true;
-
-        $ch = curl_init($url);
         curl_setopt_array($ch,[
             CURLOPT_FILE=>$fp,
             CURLOPT_FOLLOWLOCATION=>true,
             CURLOPT_TIMEOUT=>90,
-            CURLOPT_FAILONERROR=>true,
-            CURLOPT_HTTPHEADER=>$this->headers,
-            CURLOPT_HEADER=>0,
-            CURLOPT_USERAGENT=>$this->user_agent,
-            CURLOPT_ENCODING=>$this->compression,
-            CURLOPT_SSL_VERIFYPEER=>false,
-            CURLOPT_SSL_VERIFYHOST=>false,
-            CURLOPT_MAXREDIRS=>5,
-            // CURLOPT_COOKIEFILE=>$this->path,
-            // CURLOPT_COOKIEJAR=>$this->path,
-            CURLOPT_PROXY=>$this->proxy,
+            CURLOPT_FAILONERROR=>true
         ]);
-
         curl_exec($ch);
         $cerr=curl_error($ch);
         $code=curl_getinfo($ch,CURLINFO_HTTP_CODE);
